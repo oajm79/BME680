@@ -37,6 +37,8 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(message)s",
 )
+from shared_services.log_redact import install_phone_masking  # noqa: E402
+install_phone_masking()  # mask phone numbers in log files (claude-skills#9)
 log = logging.getLogger("bme680-mcp")
 
 # Anti-loop rate limiter and idempotency guard for OpenClaw MCP stdio calls
