@@ -37,6 +37,20 @@ oled:
   line_height: 12
   title: "BME680 Readings"
 
+dashboard:
+  # Interim OLED dashboard (oled_dashboard.py) used while the BME680 is replaced
+  location_name: "North York, ON"
+  latitude: 43.7689
+  longitude: -79.3704
+  view_seconds: 8
+  weather_refresh_seconds: 1800
+  security_refresh_seconds: 600
+  pixel_shift_minutes: 5
+  night_start_hour: 23
+  night_end_hour: 7
+  contrast_day: 200
+  contrast_night: 10
+
 data_logging:
   storage_mode: "sqlite"
   database:

@@ -36,6 +36,7 @@ BME680/
 │       ├── air_quality.py      # Hybrid AQI algorithm
 │       ├── comfort_index.py    # Comfort interpretations
 │       ├── display.py          # OLED display with alternating views
+│       ├── dashboard.py        # Interim OLED dashboard views (weather, Pi, security)
 │       ├── database.py         # SQLite data storage
 │       ├── chart_generator.py  # SQLite downsampling & dark-theme PNG chart renderer
 │       ├── telegram_notifier.py # Telegram notifications
@@ -53,6 +54,7 @@ BME680/
 ├── config/                # Configuration files
 │   └── config.yaml       # Main configuration
 ├── sensor.py             # Main entry point
+├── oled_dashboard.py     # Interim OLED dashboard loop (oled-dashboard.service)
 ├── setup.py              # Package installation
 ├── pyproject.toml        # Build configuration
 ├── Makefile              # Development tasks
@@ -320,6 +322,30 @@ sudo systemctl status bme680-sensor
 
 # View logs
 sudo journalctl -u bme680-sensor -f
+```
+
+## 🖥️ Interim OLED Dashboard (sensor replacement, BME680#16)
+
+While the BME680 hardware is being replaced, the OLED runs `oled_dashboard.py`
+(`src/bme680_monitor/dashboard.py`) as `oled-dashboard.service`. Four views rotate
+every 8 s: weather + clock + location, 3-day forecast (Open-Meteo), Pi Zero stats
+(`/proc`, `/sys`), and intrusion counters from `https://oajm.tech/api/security.json`
+(SSH attempts, fail2ban bans, web visits). Last good data is kept if the network
+drops; content shifts 1 px every 5 min and contrast drops 23:00–07:00 to avoid
+OLED burn-in. Settings: `dashboard:` block in `config/config.yaml` (defaults built in).
+
+The unit declares `Conflicts=bme680-sensor.service`, so only one owns the display.
+
+```bash
+# Switch to the dashboard (sensor broken)
+sudo cp scripts/oled-dashboard.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl disable --now bme680-sensor
+sudo systemctl enable --now oled-dashboard
+
+# Switch back once the new BME680 is installed
+sudo systemctl disable --now oled-dashboard
+sudo systemctl enable --now bme680-sensor
 ```
 
 ## 🧪 Calibration

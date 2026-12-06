@@ -1,0 +1,26 @@
+[Unit]
+Description=Interim OLED dashboard (weather, Pi stats, security) while BME680 is replaced
+Documentation=https://github.com/oajm79/BME680
+After=network-online.target
+Wants=network-online.target
+Conflicts=bme680-sensor.service
+
+[Service]
+Type=simple
+User=oajm
+Group=oajm
+WorkingDirectory=/home/oajm/projects/BME680
+Environment="PATH=/home/oajm/projects/BME680/venv/bin:/usr/local/bin:/usr/bin:/bin"
+Environment="PYTHONPATH=/home/oajm/projects/BME680/src"
+ExecStart=/home/oajm/projects/BME680/venv/bin/python3 /home/oajm/projects/BME680/oled_dashboard.py
+Restart=always
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+
+# Security hardening (optional)
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
