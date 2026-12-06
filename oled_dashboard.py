@@ -36,6 +36,11 @@ DEFAULTS = {
     "contrast_night": 10,
 }
 SHIFTS = ((0, 0), (1, 0), (1, 1), (0, 1))
+MAX_DISPLAY_FAILURES = 5  # then exit 1 so systemd re-opens the I2C device
+
+
+class _SkipFrame(Exception):
+    """Internal: nothing to draw this cycle."""
 
 
 def load_settings() -> dict:
@@ -95,7 +100,7 @@ def main() -> int:
     )
 
     logger.info("OLED dashboard started (%s)", settings["location_name"])
-    view, contrast = 0, None
+    view, contrast, failures = 0, None, 0
     while running["on"]:
         mono = time.monotonic()
         now = datetime.now()
@@ -110,13 +115,28 @@ def main() -> int:
         shift_period = max(1, int(settings["pixel_shift_minutes"])) * 60
         shift = SHIFTS[int(time.time() // shift_period) % len(SHIFTS)]
         try:
+            frame = db.render_view(view, data, now, shift)
+        except Exception as e:  # bad payload for one view: skip it, the display is fine
+            logger.warning("Render of view %d failed: %s", view, e)
+            frame = None
+        try:
+            if frame is None:
+                raise _SkipFrame
             if wanted != contrast:
                 device.contrast(wanted)
                 contrast = wanted
-            device.display(db.render_view(view, data, now, shift))
-        except Exception as e:  # I2C hiccup: log and keep going
-            logger.warning("Display update failed: %s", e)
+            device.display(frame)
+            failures = 0
+        except _SkipFrame:
+            pass
+        except Exception as e:  # I2C hiccup: retry a few times, then let systemd restart us
+            failures += 1
             contrast = None
+            if failures == 1 or failures >= MAX_DISPLAY_FAILURES:
+                logger.warning("Display update failed (%d in a row): %s", failures, e)
+            if failures >= MAX_DISPLAY_FAILURES:
+                logger.error("Display unreachable; exiting so systemd restarts the service")
+                return 1
 
         view = (view + 1) % db.VIEW_COUNT
         deadline = time.monotonic() + settings["view_seconds"]

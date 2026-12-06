@@ -359,19 +359,33 @@ def _view_security(d, data, now):
     if not s:
         d.text((4, 28), "Security offline", font=_font(11), fill=1)
         return
-    rows = [
-        ("SSH attempts today", s.get("ssh_today")),
-        ("SSH attempts 7d", s.get("ssh_7d")),
-        ("Banned IPs 7d", s.get("banned_7d")),
-        ("Web visits today", s.get("visits_today")),
-    ]
     f = _font(10)
-    for i, (label, val) in enumerate(rows):
+    for i, (label, txt) in enumerate(security_rows(s)):
         y = 14 + i * 12
         d.text((0, y), label, font=f, fill=1)
-        txt = _fmt(val)
         d.text((WIDTH - d.textlength(txt, font=_font(10, bold=True)) - 1, y), txt,
                font=_font(10, bold=True), fill=1)
+
+
+def _compact(value) -> str:
+    if value is None:
+        return "--"
+    value = int(value)
+    if value >= 1_000_000:
+        return f"{value / 1_000_000:.1f}M"
+    if value >= 10_000:
+        return f"{value // 1000}k"
+    return str(value)
+
+
+def security_rows(s: dict) -> list:
+    """(label, value text) pairs for the security view, sized to fit 128 px."""
+    return [
+        ("SSH tries today", _compact(s.get("ssh_today"))),
+        ("SSH tries 7d", _compact(s.get("ssh_7d"))),
+        ("Banned IPs 7d", _compact(s.get("banned_7d"))),
+        ("Web visits today", _compact(s.get("visits_today"))),
+    ]
 
 
 _VIEWS = (_view_weather, _view_forecast, _view_pi, _view_security)

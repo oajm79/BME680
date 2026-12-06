@@ -174,3 +174,73 @@ def test_format_uptime():
     assert db.format_uptime(4980) == "1h23m"
     assert db.format_uptime(90061) == "1d01h"
     assert db.format_uptime(None) == "--"
+
+
+# ── Review fixes ──────────────────────────────────────────────────────────────
+
+def test_security_rows_fit_with_large_numbers():
+    big = {"ssh_today": 99999, "ssh_7d": 999999, "banned_7d": 99999, "visits_today": 99999}
+    for label, value in db.security_rows(big):
+        used = db._font(10).getlength(label) + db._font(10, bold=True).getlength(value)
+        assert used <= db.WIDTH - 4, (label, value)
+
+
+def test_dashboard_exits_after_persistent_display_failure(monkeypatch):
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    import oled_dashboard as od
+
+    class DeadDevice:
+        def contrast(self, level):
+            raise OSError("Remote I/O error")
+
+        def display(self, img):
+            raise OSError("Remote I/O error")
+
+        def clear(self):
+            raise OSError("Remote I/O error")
+
+    settings = dict(od.DEFAULTS, view_seconds=0)
+    monkeypatch.setattr(od, "load_settings", lambda: settings)
+    monkeypatch.setattr(od, "open_device", lambda s: DeadDevice())
+    monkeypatch.setattr(od.db.CachedFetcher, "get", lambda self, now: None)
+    assert od.main() == 1
+
+
+def test_render_error_does_not_count_as_display_failure(monkeypatch):
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    import oled_dashboard as od
+
+    shown = []
+
+    class Device:
+        def contrast(self, level):
+            pass
+
+        def display(self, img):
+            shown.append(img)
+            if len(shown) >= 3:
+                od.signal.raise_signal(od.signal.SIGTERM)
+
+        def clear(self):
+            pass
+
+    real_render = db.render_view
+
+    def flaky(index, data, now, shift=(0, 0)):
+        if index == 0:
+            raise TypeError("bad payload")
+        return real_render(index, data, now, shift)
+
+    settings = dict(od.DEFAULTS, view_seconds=0)
+    monkeypatch.setattr(od, "load_settings", lambda: settings)
+    monkeypatch.setattr(od, "open_device", lambda s: Device())
+    monkeypatch.setattr(od.db.CachedFetcher, "get", lambda self, now: None)
+    monkeypatch.setattr(od.db, "render_view", flaky)
+    assert od.main() == 0
+    assert len(shown) == 3
