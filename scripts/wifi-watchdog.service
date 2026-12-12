@@ -4,4 +4,6 @@ After=NetworkManager.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/bash /home/oajm/projects/BME680/scripts/wifi-watchdog.sh
+PrivateTmp=true
+# Deploy script to root-owned path: sudo install -o root -g root -m 0750 scripts/wifi-watchdog.sh /usr/local/sbin/wifi-watchdog.sh
+ExecStart=/usr/local/sbin/wifi-watchdog.sh

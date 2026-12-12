@@ -174,7 +174,8 @@ class TestSQLiteDownsamplingAndRendering:
 class TestMCPToolAndIdempotency:
     """Tests for bme680-tools-mcp.py execution, WhatsApp photo dispatch, and IdempotencyGuard."""
 
-    def test_mcp_tool_dispatch_and_idempotency(self, tmp_path: Path):
+    def test_mcp_tool_dispatch_and_idempotency(self, tmp_path: Path, monkeypatch):
+        monkeypatch.setenv("BME680_ALLOWED_RECIPIENTS", "+15550001111")
         db_file = tmp_path / "sensor_data.db"
         ref_now = datetime.now(timezone.utc)
         with DatabaseManager(db_path=str(db_file)) as db:

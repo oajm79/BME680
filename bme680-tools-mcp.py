@@ -10,6 +10,7 @@ with server-side SQLite downsampling and a 7-day (168h) guardrail cap.
 import json
 import logging
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -99,14 +100,56 @@ TOOLS = [
 ]
 
 
+_E164_RE = re.compile(r"^\+[1-9]\d{7,14}$")
+
+
+def _allowed_whatsapp_recipients() -> set[str]:
+    """Collect configured household WhatsApp recipients from env and env files."""
+    allowed: set[str] = set()
+    keys = ("FINANCE_WHATSAPP_TO", "FINANCE_WHATSAPP_OMAR", "WHATSAPP_TO")
+    for key in keys:
+        val = os.getenv(key)
+        if val and _E164_RE.match(val.strip()):
+            allowed.add(val.strip())
+    extra = os.getenv("BME680_ALLOWED_RECIPIENTS", "")
+    for item in extra.split(","):
+        item = item.strip()
+        if item and _E164_RE.match(item):
+            allowed.add(item)
+
+    env_candidates = [
+        PROJECT_ROOT / ".env",
+        PROJECT_ROOT.parent / "accounts" / ".env",
+        PROJECT_ROOT.parent / "shared-services-lib" / ".env",
+        PROJECT_ROOT.parent / "pi-backend" / "credentials" / "notify.env",
+    ]
+    for env_path in env_candidates:
+        env_map = load_env_file(env_path)
+        for key in keys:
+            val = env_map.get(key)
+            if val and _E164_RE.match(val.strip()):
+                allowed.add(val.strip())
+        for item in (env_map.get("BME680_ALLOWED_RECIPIENTS") or "").split(","):
+            item = item.strip()
+            if item and _E164_RE.match(item):
+                allowed.add(item)
+    return allowed
+
+
 def _resolve_whatsapp_recipient(explicit_recipient: Optional[str] = None) -> str:
-    """Resolve the target WhatsApp E.164 number from arguments or environment files."""
+    """Resolve and validate the target WhatsApp E.164 number against configured household recipients."""
+    allowed = _allowed_whatsapp_recipients()
     if explicit_recipient and explicit_recipient.strip():
-        return explicit_recipient.strip()
+        candidate = explicit_recipient.strip()
+        if not _E164_RE.match(candidate):
+            raise ValueError("Invalid WhatsApp recipient format; expected E.164 (e.g. +15551234567).")
+        if candidate not in allowed:
+            raise ValueError("Unauthorized WhatsApp recipient; only configured household recipients are allowed.")
+        return candidate
 
     for key in ("FINANCE_WHATSAPP_TO", "FINANCE_WHATSAPP_OMAR", "WHATSAPP_TO"):
         val = os.getenv(key)
-        if val and val.strip():
+        if val and val.strip() and val.strip() in allowed:
             return val.strip()
 
     env_candidates = [
@@ -119,7 +162,7 @@ def _resolve_whatsapp_recipient(explicit_recipient: Optional[str] = None) -> str
         env_map = load_env_file(env_path)
         for key in ("FINANCE_WHATSAPP_TO", "FINANCE_WHATSAPP_OMAR", "WHATSAPP_TO"):
             val = env_map.get(key)
-            if val and val.strip():
+            if val and val.strip() and val.strip() in allowed:
                 return val.strip()
 
     return ""

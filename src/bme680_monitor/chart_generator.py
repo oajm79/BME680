@@ -14,6 +14,7 @@ import io
 import logging
 import math
 import os
+import shlex
 import sqlite3
 import subprocess
 from datetime import datetime, timedelta, timezone
@@ -384,16 +385,17 @@ def _query_remote_sqlite(
         f"FROM {safe_table} ORDER BY id DESC LIMIT 1;"
     )
 
-    remote_cmd = f"sqlite3 -cmd '.timeout 5000' {remote_db_path} \"{sql_script}\""
+    remote_cmd = f"sqlite3 -readonly -cmd '.timeout 5000' {shlex.quote(str(remote_db_path))}"
     cmd = [
         "ssh",
         "-o", "BatchMode=yes",
         "-o", "ConnectTimeout=5",
+        "--",
         remote_host,
         remote_cmd,
     ]
 
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+    proc = subprocess.run(cmd, input=sql_script, capture_output=True, text=True, timeout=15)
     if proc.returncode != 0:
         raise RuntimeError(
             f"Remote SQLite SSH query failed (exit {proc.returncode}): {proc.stderr.strip()}"

@@ -33,8 +33,9 @@ LOG_TAG="wifi-watchdog"
 
 reconnect() {
     logger -t "$LOG_TAG" "$1"
-    nmcli connection up "$CONNECTION" >/tmp/wifi-watchdog-last.log 2>&1 || \
-        logger -t "$LOG_TAG" "Reconnect attempt failed, see /tmp/wifi-watchdog-last.log"
+    if ! nmcli connection up "$CONNECTION" 2>&1 | logger -t "$LOG_TAG"; then
+        logger -t "$LOG_TAG" "Reconnect attempt failed for $CONNECTION"
+    fi
 }
 
 GATEWAY="$(ip route show default 2>/dev/null | awk '/default/ {print $3; exit}')"
