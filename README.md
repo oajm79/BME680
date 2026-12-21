@@ -446,4 +446,8 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 
 ---
 
+## Related Write-up
+
+- [BME680 Air Quality Monitor on Raspberry Pi Zero 2W](https://oajm.tech/blog/bme680-air-quality.html) — full architecture write-up on [oajm.tech](https://oajm.tech/).
+
 **Version**: 2.2.0 | **Python**: 3.7+ | **Platform**: Linux (Raspberry Pi)
