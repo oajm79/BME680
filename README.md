@@ -441,7 +441,7 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
   - On `oajm-rbpi5`, `pi-backend/services/watchdog.py` monitors the Pi Zero node connectivity and data freshness.
 - **Invariants & Commands:**
   - Do not alter gas baseline calibration formulas without a prior 20-minute burn-in validation.
-  - Telegram/OpenClaw alerts route through `shared-services-lib`.
+  - Telegram/OpenClaw alerts route through `homelab-lib`.
   - Run unit tests via `.venv/bin/pytest tests/` and syntax check via `python3 -m py_compile sensor.py`.
 
 ---

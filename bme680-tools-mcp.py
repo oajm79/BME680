@@ -17,7 +17,7 @@ from typing import Any, Dict, Optional
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 SRC_DIR = PROJECT_ROOT / "src"
-SHARED_SERVICES_DIR = PROJECT_ROOT.parent / "shared-services-lib"
+SHARED_SERVICES_DIR = PROJECT_ROOT.parent / "homelab-lib"
 
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
@@ -120,7 +120,7 @@ def _allowed_whatsapp_recipients() -> set[str]:
     env_candidates = [
         PROJECT_ROOT / ".env",
         PROJECT_ROOT.parent / "accounts" / ".env",
-        PROJECT_ROOT.parent / "shared-services-lib" / ".env",
+        Path.home() / ".config" / "homelab" / "secrets.env",
         PROJECT_ROOT.parent / "pi-backend" / "credentials" / "notify.env",
     ]
     for env_path in env_candidates:
@@ -155,7 +155,7 @@ def _resolve_whatsapp_recipient(explicit_recipient: Optional[str] = None) -> str
     env_candidates = [
         PROJECT_ROOT / ".env",
         PROJECT_ROOT.parent / "accounts" / ".env",
-        PROJECT_ROOT.parent / "shared-services-lib" / ".env",
+        Path.home() / ".config" / "homelab" / "secrets.env",
         PROJECT_ROOT.parent / "pi-backend" / "credentials" / "notify.env",
     ]
     for env_path in env_candidates:
