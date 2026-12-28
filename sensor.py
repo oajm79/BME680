@@ -269,11 +269,17 @@ def main():
     last_cleanup_day = -1
     sensor_failure_count = 0
     sensor_failure_alert_sent = False
+    sensor_alert_failed_attempts = 0
+    sensor_alert_next_retry = 0.0
     SENSOR_FAILURE_ALERT_MINUTES = 5
 
     db_failure_count = 0
     db_failure_alert_sent = False
+    db_alert_failed_attempts = 0
+    db_alert_next_retry = 0.0
     DB_FAILURE_ALERT_THRESHOLD = 5
+    ALERT_MAX_FAILED_ATTEMPTS = 3
+    ALERT_RETRY_BACKOFF_S = 300.0
 
     # Main monitoring loop
     try:
@@ -288,7 +294,9 @@ def main():
                 failure_minutes = (sensor_failure_count * config.sampling_interval) / 60
                 if (telegram.is_enabled() and
                         not sensor_failure_alert_sent and
-                        failure_minutes >= SENSOR_FAILURE_ALERT_MINUTES):
+                        failure_minutes >= SENSOR_FAILURE_ALERT_MINUTES and
+                        sensor_alert_failed_attempts < ALERT_MAX_FAILED_ATTEMPTS and
+                        time.monotonic() >= sensor_alert_next_retry):
                     sent = telegram.send_message(
                         f"⚠️ BME680 Sensor Error\n"
                         f"Sensor unresponsive for {failure_minutes:.0f} minutes.\n"
@@ -296,6 +304,11 @@ def main():
                     )
                     if sent or getattr(telegram, "last_send_result", None) == SendResult.TIMEOUT:
                         sensor_failure_alert_sent = True
+                        sensor_alert_failed_attempts = 0
+                        sensor_alert_next_retry = 0.0
+                    else:
+                        sensor_alert_failed_attempts += 1
+                        sensor_alert_next_retry = time.monotonic() + ALERT_RETRY_BACKOFF_S
                 time.sleep(config.sampling_interval)
                 continue
 
@@ -304,6 +317,8 @@ def main():
                 telegram.send_message("✅ BME680 Sensor recovered — reading data normally")
                 sensor_failure_alert_sent = False
             sensor_failure_count = 0
+            sensor_alert_failed_attempts = 0
+            sensor_alert_next_retry = 0.0
 
             # Get comfort interpretations
             comfort_report = comfort_calc.get_comprehensive_report(
@@ -389,7 +404,9 @@ def main():
                     logger.error(f"Database write failure ({db_failure_count} consecutive)")
                     if (telegram.is_enabled() and
                             not db_failure_alert_sent and
-                            db_failure_count >= DB_FAILURE_ALERT_THRESHOLD):
+                            db_failure_count >= DB_FAILURE_ALERT_THRESHOLD and
+                            db_alert_failed_attempts < ALERT_MAX_FAILED_ATTEMPTS and
+                            time.monotonic() >= db_alert_next_retry):
                         sent = telegram.send_message(
                             f"🚨 BME680 Database Error\n"
                             f"SQLite write failure ({db_failure_count} consecutive failures).\n"
@@ -397,11 +414,18 @@ def main():
                         )
                         if sent or getattr(telegram, "last_send_result", None) == SendResult.TIMEOUT:
                             db_failure_alert_sent = True
+                            db_alert_failed_attempts = 0
+                            db_alert_next_retry = 0.0
+                        else:
+                            db_alert_failed_attempts += 1
+                            db_alert_next_retry = time.monotonic() + ALERT_RETRY_BACKOFF_S
                 else:
                     if db_failure_alert_sent:
                         telegram.send_message("✅ BME680 Database recovered — writes resumed normally")
                         db_failure_alert_sent = False
                     db_failure_count = 0
+                    db_alert_failed_attempts = 0
+                    db_alert_next_retry = 0.0
             elif data_logger:
                 data_logger.log_reading(
                     temperature=sensor_data.temperature,

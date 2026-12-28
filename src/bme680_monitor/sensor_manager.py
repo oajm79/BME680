@@ -1,6 +1,7 @@
 """BME680 sensor management and data acquisition."""
 
 import logging
+import math
 import bme680
 from typing import Optional, Dict, Any
 
@@ -85,6 +86,7 @@ class SensorManager:
 
         self.sensor: Optional[bme680.BME680] = None
         self._consecutive_read_errors: int = 0
+        self._discarded_samples: int = 0
         self._reinit_interval: int = 30
         self._log_throttle_interval: int = 300
         try:
@@ -155,7 +157,6 @@ class SensorManager:
                 return None
 
         try:
-            import math
             if self.sensor.get_sensor_data():
                 temperature = self.sensor.data.temperature
                 humidity = self.sensor.data.humidity
@@ -168,8 +169,8 @@ class SensorManager:
                     or not (0.0 <= humidity <= 100.0)
                     or not (300.0 <= pressure <= 1100.0)
                 ):
-                    self._consecutive_read_errors += 1
-                    logger.warning("Discarding out-of-range/non-finite BME680 sample")
+                    self._discarded_samples += 1
+                    logger.warning("Discarding out-of-range/non-finite BME680 sample (consecutive=%d)", self._discarded_samples)
                     return None
 
                 gas_resistance = None
@@ -180,6 +181,7 @@ class SensorManager:
                     else:
                         heat_stable = False
 
+                self._discarded_samples = 0
                 if self._consecutive_read_errors > 0:
                     logger.info(
                         f"BME680 I2C communication recovered after {self._consecutive_read_errors} failed attempt(s)"

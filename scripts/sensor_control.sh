@@ -12,7 +12,7 @@ PID_FILE="sensor.pid"
 LOG_FILE="sensor.log"
 SCRIPT_LOG="sensor_control.log"
 HISTORY_LOG="sensor_history.log"
-MAX_LOG_SIZE_MB=50
+MAX_LOG_SIZE_MB=10
 
 # --- Color Output ---
 RED='\033[0;31m'
@@ -243,6 +243,7 @@ cmd_stop() {
     if ! ps -p "$PID" > /dev/null 2>&1; then
         log_info "✓ Sensor stopped successfully!"
         rm -f "$PID_FILE"
+        rotate_log_if_needed "$SCRIPT_LOG"
         echo "$(date): Sensor stopped" >> "$HISTORY_LOG_FILE"
     else
         log_error "Failed to stop the process!"

@@ -1,6 +1,7 @@
 """Air quality calculation and baseline management."""
 
 import json
+import math
 import os
 import time
 import logging
@@ -111,7 +112,6 @@ class AirQualityCalculator:
             saved_baseline = data.get('baseline')
             saved_timestamp = data.get('timestamp')
 
-            import math
             if (
                 isinstance(saved_baseline, bool)
                 or not isinstance(saved_baseline, (int, float))
