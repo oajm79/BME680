@@ -14,6 +14,7 @@ Pillow>=12.3.0
 
 # Configuration management
 PyYAML>=6.0.3
+requests>=2.31.0
 
 # Testing (optional, for development)
 pytest>=9.1.1

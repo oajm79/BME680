@@ -259,13 +259,14 @@ class TestOpenClawIntegration:
         )
         notifier._openclaw = MagicMock()
         notifier._openclaw.send_message.return_value = False
+        notifier._openclaw.last_send_timed_out = False
 
+        # OpenClawClient owns internal Telegram fallback; TelegramNotifier must NOT send a duplicate fallback.
         with patch("shared_services.telegram.TelegramNotifier.send_message") as mock_base_send:
-            mock_base_send.return_value = True
             result = notifier.send_message("Test message", force=True)
-            assert result is True
+            assert result is False
             notifier._openclaw.send_message.assert_called_once_with(text="Test message")
-            mock_base_send.assert_called_once_with("Test message", parse_mode="HTML", disable_notification=False)
+            mock_base_send.assert_not_called()
 
     def test_send_message_falls_back_when_openclaw_raises(self):
         from unittest.mock import MagicMock, patch

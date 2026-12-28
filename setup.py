@@ -17,7 +17,7 @@ if requirements_file.exists():
     requirements = [
         line.strip()
         for line in requirements_file.read_text().splitlines()
-        if line.strip() and not line.startswith("#")
+        if line.strip() and not line.startswith("#") and not line.lstrip().startswith("-")
     ]
 
 setup(

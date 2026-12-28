@@ -160,7 +160,7 @@ class OLEDDisplay:
                 title_y = max(0, (self.yellow_section_height - self.line_height) // 2)
 
                 if self._show_comfort_view and comfort_report:
-                    draw.text((title_x, title_y), "Confort", font=self.font, fill="white")
+                    draw.text((title_x, title_y), "Comfort", font=self.font, fill="white")
                 else:
                     draw.text((title_x, title_y), self.title, font=self.font, fill="white")
 

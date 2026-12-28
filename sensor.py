@@ -43,6 +43,7 @@ from bme680_monitor import (
 
 
 from shared_services.logging_setup import setup_logging as _shared_setup_logging
+from shared_services.openclaw import SendResult
 
 
 def setup_logging(config: Config) -> None:
@@ -262,6 +263,9 @@ def main():
     last_log_time = time.time()
     log_interval_seconds = LOG_INTERVAL_MINUTES * 60
     last_daily_summary_day = -1
+    daily_summary_attempts = 0
+    daily_summary_attempt_day = -1
+    daily_summary_next_retry = 0.0
     last_cleanup_day = -1
     sensor_failure_count = 0
     sensor_failure_alert_sent = False
@@ -285,18 +289,19 @@ def main():
                 if (telegram.is_enabled() and
                         not sensor_failure_alert_sent and
                         failure_minutes >= SENSOR_FAILURE_ALERT_MINUTES):
-                    telegram.send_message(
+                    sent = telegram.send_message(
                         f"⚠️ BME680 Sensor Error\n"
-                        f"El sensor no responde hace {failure_minutes:.0f} minutos.\n"
-                        f"Error: Remote I/O (I2C sin respuesta)"
+                        f"Sensor unresponsive for {failure_minutes:.0f} minutes.\n"
+                        f"Error: Remote I/O (I2C not responding)"
                     )
-                    sensor_failure_alert_sent = True
+                    if sent or getattr(telegram, "last_send_result", None) == SendResult.TIMEOUT:
+                        sensor_failure_alert_sent = True
                 time.sleep(config.sampling_interval)
                 continue
 
             # Reset sensor failure tracking on successful read
             if sensor_failure_alert_sent:
-                telegram.send_message("✅ BME680 Sensor recuperado — leyendo datos correctamente")
+                telegram.send_message("✅ BME680 Sensor recovered — reading data normally")
                 sensor_failure_alert_sent = False
             sensor_failure_count = 0
 
@@ -385,15 +390,16 @@ def main():
                     if (telegram.is_enabled() and
                             not db_failure_alert_sent and
                             db_failure_count >= DB_FAILURE_ALERT_THRESHOLD):
-                        telegram.send_message(
+                        sent = telegram.send_message(
                             f"🚨 BME680 Database Error\n"
-                            f"Fallo de escritura en SQLite ({db_failure_count} fallos consecutivos).\n"
-                            f"Posible tarjeta SD llena, base de datos bloqueada o permisos corruptos."
+                            f"SQLite write failure ({db_failure_count} consecutive failures).\n"
+                            f"Possible full SD card, locked database, or bad permissions."
                         )
-                        db_failure_alert_sent = True
+                        if sent or getattr(telegram, "last_send_result", None) == SendResult.TIMEOUT:
+                            db_failure_alert_sent = True
                 else:
                     if db_failure_alert_sent:
-                        telegram.send_message("✅ BME680 Database recuperada — escrituras reanudadas correctamente")
+                        telegram.send_message("✅ BME680 Database recovered — writes resumed normally")
                         db_failure_alert_sent = False
                     db_failure_count = 0
             elif data_logger:
@@ -429,11 +435,21 @@ def main():
                 current_day != last_daily_summary_day and
                 db_manager):
 
+                if daily_summary_attempt_day != current_day:
+                    daily_summary_attempt_day = current_day
+                    daily_summary_attempts = 0
+                    daily_summary_next_retry = 0.0
+
                 stats = db_manager.get_statistics(hours=24)
-                if stats:
-                    # Get outdoor weather data for comparison
+                if (
+                    stats
+                    and (stats.get("reading_count") or 0) > 0
+                    and daily_summary_attempts < 3
+                    and time.monotonic() >= daily_summary_next_retry
+                ):
+                    daily_summary_attempts += 1
                     weather_data = weather.get_current_conditions() if weather.is_enabled() else None
-                    telegram.send_daily_summary(
+                    sent = telegram.send_daily_summary(
                         stats=stats,
                         current_conditions={
                             'temperature': sensor_data.temperature,
@@ -442,7 +458,13 @@ def main():
                         },
                         weather_data=weather_data
                     )
-                    last_daily_summary_day = current_day
+                    if sent or getattr(telegram, "last_send_result", None) == SendResult.TIMEOUT:
+                        last_daily_summary_day = current_day
+                    elif daily_summary_attempts >= 3:
+                        logger.error("Daily summary failed 3 times today; suppressing further retries until tomorrow.")
+                        last_daily_summary_day = current_day
+                    else:
+                        daily_summary_next_retry = time.monotonic() + 300.0
 
             # Database cleanup (once per day)
             if (db_manager and

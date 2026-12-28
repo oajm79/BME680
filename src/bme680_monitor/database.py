@@ -1,12 +1,14 @@
 """SQLite database management for BME680 sensor readings."""
 
 import logging
+import re
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional, List, Dict, Any, Union
 
 logger = logging.getLogger(__name__)
+_TABLE_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 class DatabaseManager:
@@ -29,9 +31,11 @@ class DatabaseManager:
             db_path: Path to SQLite database file
             table_name: Name of the measurements table
         """
+        self.connection: Optional[sqlite3.Connection] = None
+        if not _TABLE_NAME_RE.match(str(table_name)):
+            raise ValueError(f"Invalid SQLite table name: {table_name!r}")
         self.db_path = Path(db_path)
         self.table_name = table_name
-        self.connection: Optional[sqlite3.Connection] = None
 
         # Ensure directory exists
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -42,8 +46,9 @@ class DatabaseManager:
     def _initialize_database(self) -> None:
         """Create database and tables if they don't exist."""
         try:
-            self.connection = sqlite3.connect(str(self.db_path))
+            self.connection = sqlite3.connect(str(self.db_path), timeout=5.0)
             self.connection.row_factory = sqlite3.Row
+            self.connection.execute("PRAGMA busy_timeout=5000;")
 
             cursor = self.connection.cursor()
 
@@ -69,12 +74,16 @@ class DatabaseManager:
                 ON {self.table_name}(timestamp)
             """)
 
-            # Normalize legacy timestamps with 'T' separator to standard UTC format
-            cursor.execute(f"""
-                UPDATE {self.table_name}
-                SET timestamp = datetime(replace(timestamp, 'T', ' '))
-                WHERE timestamp LIKE '%T%'
-            """)
+            # Normalize legacy timestamps with 'T' separator only when present
+            has_t = cursor.execute(
+                f"SELECT 1 FROM {self.table_name} WHERE timestamp LIKE '%T%' LIMIT 1"
+            ).fetchone()
+            if has_t:
+                cursor.execute(f"""
+                    UPDATE {self.table_name}
+                    SET timestamp = datetime(replace(timestamp, 'T', ' '))
+                    WHERE timestamp LIKE '%T%'
+                """)
 
             self.connection.commit()
             logger.info(f"Database initialized: {self.db_path}")
@@ -151,6 +160,10 @@ class DatabaseManager:
 
         except sqlite3.Error as e:
             logger.error(f"Error logging reading to database: {e}")
+            try:
+                self.connection.rollback()
+            except sqlite3.Error:
+                pass
             return -1
 
     def get_recent_readings(

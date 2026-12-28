@@ -99,23 +99,23 @@ class SensorManager:
 
     def _initialize_sensor(self, quiet: bool = False) -> None:
         """Initialize BME680 sensor and configure settings."""
+        self.sensor = None
         try:
-            self.sensor = bme680.BME680(self.i2c_address)
+            sensor = bme680.BME680(self.i2c_address)
             logger.info(f"BME680 sensor detected at address 0x{self.i2c_address:02X}")
 
+            # Configure gas heater before exposing self.sensor
+            sensor.set_gas_heater_temperature(self.gas_heater_temperature)
+            sensor.set_gas_heater_duration(self.gas_heater_duration)
+            sensor.select_gas_heater_profile(0)
+            self.sensor = sensor
         except (RuntimeError, OSError) as e:
-            # OSError (e.g. "Remote I/O error") is what a missing/disabled I2C
-            # bus actually raises on this hardware; RuntimeError alone missed it.
+            self.sensor = None
             if not quiet:
                 logger.error(f"Error initializing sensor: {e}")
                 logger.error("Ensure SDA and SCL connections are correct")
                 logger.error("and that I2C is enabled (sudo raspi-config -> Interface Options -> I2C)")
             raise
-
-        # Configure gas heater
-        self.sensor.set_gas_heater_temperature(self.gas_heater_temperature)
-        self.sensor.set_gas_heater_duration(self.gas_heater_duration)
-        self.sensor.select_gas_heater_profile(0)
 
         logger.info(
             f"Gas heater configured: {self.gas_heater_temperature}°C, "
@@ -155,22 +155,36 @@ class SensorManager:
                 return None
 
         try:
+            import math
             if self.sensor.get_sensor_data():
-                if self._consecutive_read_errors > 0:
-                    logger.info(
-                        f"BME680 I2C communication recovered after {self._consecutive_read_errors} failed attempt(s)"
-                    )
-                    self._consecutive_read_errors = 0
-
                 temperature = self.sensor.data.temperature
                 humidity = self.sensor.data.humidity
                 pressure = self.sensor.data.pressure
                 heat_stable = self.sensor.data.heat_stable
 
-                # Only read gas resistance if heater is stable
+                if (
+                    not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in (temperature, humidity, pressure))
+                    or not (-40.0 <= temperature <= 85.0)
+                    or not (0.0 <= humidity <= 100.0)
+                    or not (300.0 <= pressure <= 1100.0)
+                ):
+                    self._consecutive_read_errors += 1
+                    logger.warning("Discarding out-of-range/non-finite BME680 sample")
+                    return None
+
                 gas_resistance = None
                 if heat_stable:
-                    gas_resistance = self.sensor.data.gas_resistance
+                    raw_gas = self.sensor.data.gas_resistance
+                    if isinstance(raw_gas, (int, float)) and not isinstance(raw_gas, bool) and math.isfinite(raw_gas) and raw_gas > 0:
+                        gas_resistance = raw_gas
+                    else:
+                        heat_stable = False
+
+                if self._consecutive_read_errors > 0:
+                    logger.info(
+                        f"BME680 I2C communication recovered after {self._consecutive_read_errors} failed attempt(s)"
+                    )
+                    self._consecutive_read_errors = 0
 
                 return SensorData(
                     temperature=temperature,
@@ -179,6 +193,15 @@ class SensorManager:
                     gas_resistance=gas_resistance,
                     heat_stable=heat_stable
                 )
+            else:
+                self._consecutive_read_errors += 1
+                if self._consecutive_read_errors % self._log_throttle_interval == 0:
+                    logger.warning(f"Sensor returned no ready data (consecutive={self._consecutive_read_errors})")
+                if self._consecutive_read_errors % self._reinit_interval == 0:
+                    try:
+                        self._initialize_sensor(quiet=True)
+                    except Exception:
+                        pass
 
         except Exception as e:
             self._consecutive_read_errors += 1

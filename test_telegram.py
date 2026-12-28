@@ -18,8 +18,8 @@ def main():
     chat_id = config.telegram_chat_id
 
     print("Telegram Configuration:")
-    print(f"  Bot Token: {bot_token[:20]}...{bot_token[-5:]}" if bot_token else "  Bot Token: NOT SET")
-    print(f"  Chat ID: {chat_id}" if chat_id else "  Chat ID: NOT SET")
+    print(f"  Bot Token: {'SET' if bot_token else 'NOT SET'}")
+    print(f"  Chat ID: {'SET' if chat_id else 'NOT SET'}")
     print(f"  Enabled in config: {config.telegram_enabled}")
 
     if not bot_token or not chat_id:

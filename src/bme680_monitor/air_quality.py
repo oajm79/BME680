@@ -111,14 +111,23 @@ class AirQualityCalculator:
             saved_baseline = data.get('baseline')
             saved_timestamp = data.get('timestamp')
 
-            if not saved_baseline or not saved_timestamp:
+            import math
+            if (
+                isinstance(saved_baseline, bool)
+                or not isinstance(saved_baseline, (int, float))
+                or not math.isfinite(saved_baseline)
+                or saved_baseline <= 0
+                or isinstance(saved_timestamp, bool)
+                or not isinstance(saved_timestamp, (int, float))
+                or not math.isfinite(saved_timestamp)
+            ):
                 return False
 
             # Check baseline age
             age_hours = (time.time() - saved_timestamp) / 3600
-            if age_hours >= self.baseline_max_age_hours:
+            if age_hours < 0 or age_hours >= self.baseline_max_age_hours:
                 logger.warning(
-                    f"Baseline file is too old ({age_hours:.1f} hours). Will recalibrate."
+                    f"Baseline file is invalid/too old ({age_hours:.1f} hours). Will recalibrate."
                 )
                 return False
 
@@ -142,12 +151,12 @@ class AirQualityCalculator:
 
             return True
 
-        except (json.JSONDecodeError, IOError) as e:
+        except (json.JSONDecodeError, IOError, TypeError, ValueError, AttributeError) as e:
             logger.error(f"Error loading baseline file: {e}")
             return False
 
     def save_baseline(self) -> None:
-        """Save current baseline to file."""
+        """Save current baseline atomically."""
         if self.gas_baseline is None:
             return
 
@@ -159,12 +168,18 @@ class AirQualityCalculator:
                     self.time_baseline_established
                 ).strftime('%Y-%m-%d %H:%M:%S')
             }
-            with open(self.baseline_file, 'w') as f:
+            target = os.path.abspath(self.baseline_file)
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            tmp_path = f"{target}.tmp"
+            with open(tmp_path, 'w') as f:
                 json.dump(data, f, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, target)
 
             logger.info(f"Baseline saved to {self.baseline_file}")
 
-        except IOError as e:
+        except (IOError, OSError) as e:
             logger.error(f"Error saving baseline file: {e}")
 
     def should_recalibrate(self) -> bool:
@@ -277,7 +292,7 @@ class AirQualityCalculator:
             self.baseline_gas_readings = []
 
         # Calculate air quality using HYBRID algorithm (absolute + relative)
-        if self.gas_baseline is not None:
+        if self.gas_baseline is not None and self.gas_baseline > 0:
             # 1. Absolute assessment (based on scientific BME680 ranges)
             absolute_level = self._assess_absolute_quality(gas_resistance)
 

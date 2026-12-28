@@ -332,7 +332,8 @@ def _query_local_sqlite(
         ORDER BY id DESC
         LIMIT 1
     """
-    with sqlite3.connect(str(db_path), timeout=5.0) as conn:
+    import contextlib
+    with contextlib.closing(sqlite3.connect(str(db_path), timeout=5.0)) as conn:
         conn.row_factory = sqlite3.Row
         cur = conn.cursor()
         cur.execute(

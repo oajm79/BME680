@@ -9,9 +9,11 @@ with server-side SQLite downsampling and a 7-day (168h) guardrail cap.
 
 import json
 import logging
+import math
 import os
 import re
 import sys
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -33,14 +35,24 @@ from bme680_monitor.chart_generator import (
 from shared_services.mcp_throttle import IdempotencyGuard, RateLimiter
 from shared_services.openclaw import OpenClawClient, load_env_file
 
-logging.basicConfig(
-    filename=PROJECT_ROOT / "mcp_server.log",
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(message)s",
-)
-from shared_services.log_redact import install_phone_masking  # noqa: E402
-install_phone_masking()  # mask phone numbers in log files (claude-skills#9)
+from shared_services.log_redact import install_phone_masking, mask_phones  # noqa: E402
 log = logging.getLogger("bme680-mcp")
+
+
+def _configure_logging() -> None:
+    """Configure bounded rotating file logging outside import time."""
+    if log.handlers:
+        return
+    handler = RotatingFileHandler(
+        PROJECT_ROOT / "mcp_server.log",
+        maxBytes=2 * 1024 * 1024,
+        backupCount=3,
+        encoding="utf-8",
+    )
+    handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s"))
+    log.setLevel(logging.INFO)
+    log.addHandler(handler)
+    install_phone_masking()
 
 # Anti-loop rate limiter and idempotency guard for OpenClaw MCP stdio calls
 _limiter = RateLimiter(min_interval_seconds=2.0)
@@ -50,11 +62,10 @@ TOOLS = [
     {
         "name": "get_bme680_telemetry_chart",
         "description": (
-            "Generate and send via WhatsApp a high-resolution dark-theme PNG telemetry chart / graph / plot "
+            "Generate and send via WhatsApp a high-resolution dark-theme PNG telemetry chart "
             "for the indoor BME680 environmental sensor (temperature, humidity, air quality / VOC / IAQ, and atmospheric pressure) "
             "and return the statistical summary (min, max, average, current reading, and comfort level). "
-            "Genera y envía por WhatsApp un gráfico PNG de temperatura, humedad, calidad del aire y presión del sensor ambiental BME680 "
-            "en el hogar (1 a 168 horas, máximo 7 días, o presets 'last_night' para anoche 22:00–08:00, 'today', 'last_24h', 'last_7d')."
+            "Supports 1 to 168 hours (7 days max) or presets 'last_night' (22:00-08:00), 'today', 'last_24h', 'last_7d'."
         ),
         "inputSchema": {
             "type": "object",
@@ -63,16 +74,16 @@ TOOLS = [
                     "type": "string",
                     "enum": list(VALID_METRICS),
                     "description": (
-                        "Metric to plot / Métrica a graficar: 'all' (triple synchronized panel of temperature, humidity, and air quality), "
-                        "'temperature' (temperatura), 'humidity' (humedad), 'air_quality' (calidad del aire / VOC), or 'pressure' (presión). Default: 'all'."
+                        "Metric to plot: 'all' (triple synchronized panel of temperature, humidity, and air quality), "
+                        "'temperature', 'humidity', 'air_quality' (VOC), or 'pressure'. Default: 'all'."
                     ),
                     "default": "all",
                 },
                 "hours": {
                     "type": "number",
                     "description": (
-                        "Historical time window in hours / Ventana histórica en horas (default: 12, strict max: 168 hours / 7 days). "
-                        "Any value > 168 is automatically clamped to 168 hours."
+                        "Historical time window in hours (default: 12, strict max: 168 hours / 7 days). "
+                        "Values > 168 are clamped to 168 hours."
                     ),
                     "default": 12,
                 },
@@ -80,8 +91,8 @@ TOOLS = [
                     "type": "string",
                     "enum": list(VALID_PRESETS),
                     "description": (
-                        "Optional time preset / Preset temporal: 'last_night' (anoche / yesterday 22:00 to today 08:00), "
-                        "'today' (hoy since 00:00), 'last_24h' (last 24h), or 'last_7d' (last 7 days)."
+                        "Optional time preset: 'last_night' (yesterday 22:00 to today 08:00), "
+                        "'today' (since 00:00), 'last_24h', or 'last_7d'."
                     ),
                 },
                 "send_to_whatsapp": {
@@ -124,7 +135,10 @@ def _allowed_whatsapp_recipients() -> set[str]:
         PROJECT_ROOT.parent / "pi-backend" / "credentials" / "notify.env",
     ]
     for env_path in env_candidates:
-        env_map = load_env_file(env_path)
+        try:
+            env_map = load_env_file(env_path)
+        except OSError:
+            continue
         for key in keys:
             val = env_map.get(key)
             if val and _E164_RE.match(val.strip()):
@@ -139,13 +153,16 @@ def _allowed_whatsapp_recipients() -> set[str]:
 def _resolve_whatsapp_recipient(explicit_recipient: Optional[str] = None) -> str:
     """Resolve and validate the target WhatsApp E.164 number against configured household recipients."""
     allowed = _allowed_whatsapp_recipients()
-    if explicit_recipient and explicit_recipient.strip():
-        candidate = explicit_recipient.strip()
-        if not _E164_RE.match(candidate):
-            raise ValueError("Invalid WhatsApp recipient format; expected E.164 (e.g. +15551234567).")
-        if candidate not in allowed:
-            raise ValueError("Unauthorized WhatsApp recipient; only configured household recipients are allowed.")
-        return candidate
+    if explicit_recipient is not None:
+        if not isinstance(explicit_recipient, str):
+            raise ValueError("Invalid WhatsApp recipient; expected string.")
+        if explicit_recipient.strip():
+            candidate = explicit_recipient.strip()
+            if not _E164_RE.match(candidate):
+                raise ValueError("Invalid WhatsApp recipient format; expected E.164 (e.g. +15551234567).")
+            if candidate not in allowed:
+                raise ValueError("Unauthorized WhatsApp recipient; only configured household recipients are allowed.")
+            return candidate
 
     for key in ("FINANCE_WHATSAPP_TO", "FINANCE_WHATSAPP_OMAR", "WHATSAPP_TO"):
         val = os.getenv(key)
@@ -159,7 +176,10 @@ def _resolve_whatsapp_recipient(explicit_recipient: Optional[str] = None) -> str
         PROJECT_ROOT.parent / "pi-backend" / "credentials" / "notify.env",
     ]
     for env_path in env_candidates:
-        env_map = load_env_file(env_path)
+        try:
+            env_map = load_env_file(env_path)
+        except OSError:
+            continue
         for key in ("FINANCE_WHATSAPP_TO", "FINANCE_WHATSAPP_OMAR", "WHATSAPP_TO"):
             val = env_map.get(key)
             if val and val.strip() and val.strip() in allowed:
@@ -207,11 +227,30 @@ def handle_get_bme680_telemetry_chart(
     db_path: Optional[Path] = None,
 ) -> str:
     """Fetch downsampled BME680 history, render the PNG chart, and optionally dispatch to WhatsApp."""
-    metric = (args.get("metric") or "all").strip().lower()
+    if not isinstance(args, dict):
+        raise ValueError("Tool arguments must be a JSON object.")
+    raw_metric = args.get("metric", "all")
+    if raw_metric is None:
+        raw_metric = "all"
+    if not isinstance(raw_metric, str):
+        raise ValueError("Argument 'metric' must be a string.")
+    metric = raw_metric.strip().lower() or "all"
+
     hours = args.get("hours")
+    if hours is not None:
+        if isinstance(hours, bool) or not isinstance(hours, (int, float)) or not math.isfinite(hours):
+            raise ValueError("Argument 'hours' must be a finite number.")
+
     preset = args.get("preset")
-    send_to_whatsapp = bool(args.get("send_to_whatsapp", True))
-    recipient = _resolve_whatsapp_recipient(args.get("recipient"))
+    if preset is not None and not isinstance(preset, str):
+        raise ValueError("Argument 'preset' must be a string.")
+
+    raw_send = args.get("send_to_whatsapp", True)
+    if not isinstance(raw_send, bool):
+        raise ValueError("Argument 'send_to_whatsapp' must be a boolean.")
+    send_to_whatsapp = raw_send
+
+    recipient = _resolve_whatsapp_recipient(args.get("recipient")) if send_to_whatsapp else ""
 
     history = fetch_bme680_history(
         hours=hours,
@@ -233,7 +272,13 @@ def handle_get_bme680_telemetry_chart(
             caption = _build_whatsapp_caption(history, metric=metric)
             client = OpenClawClient(channel="whatsapp", target=recipient)
             sent = client.send_photo(photo=png_bytes, caption=caption)
-            wa_status = f"Sent to {recipient}" if sent else f"Failed to send to {recipient}"
+            masked = mask_phones(recipient)
+            if sent:
+                wa_status = f"Sent to {masked}"
+            elif getattr(client, "last_send_timed_out", False):
+                wa_status = f"Delivery unknown (timeout) for {masked} — do not retry"
+            else:
+                wa_status = f"Failed to send to {masked}"
 
     summary_lines = [
         f"📊 *BME680 Telemetry Report ({window['window_label']})*",
@@ -275,24 +320,58 @@ def execute_tool(name: str, arguments: Dict[str, Any]) -> str:
     raise ValueError(f"Unknown tool: {name}")
 
 
+def _reject_nan_constant(val: str) -> None:
+    raise ValueError(f"Non-standard JSON constant rejected: {val}")
+
+
+def _write_jsonrpc(payload: Dict[str, Any]) -> None:
+    sys.stdout.write(json.dumps(payload) + "\n")
+    sys.stdout.flush()
+
+
 def main() -> None:
     """Run the stdio JSON-RPC 2.0 MCP loop."""
+    _configure_logging()
     log.info("bme680-tools-mcp server starting via stdio...")
     for line in sys.stdin:
         line = line.strip()
         if not line:
             continue
         try:
-            req = json.loads(line)
-        except json.JSONDecodeError:
+            req = json.loads(line, parse_constant=_reject_nan_constant)
+        except (json.JSONDecodeError, ValueError):
+            _write_jsonrpc({
+                "jsonrpc": "2.0",
+                "id": None,
+                "error": {"code": -32700, "message": "Parse error"},
+            })
+            continue
+
+        if not isinstance(req, dict):
+            _write_jsonrpc({
+                "jsonrpc": "2.0",
+                "id": None,
+                "error": {"code": -32600, "message": "Invalid Request"},
+            })
             continue
 
         method = req.get("method")
         req_id = req.get("id")
-        params = req.get("params", {})
+        raw_params = req.get("params", {})
+        if raw_params is None:
+            params = {}
+        elif isinstance(raw_params, dict):
+            params = raw_params
+        else:
+            _write_jsonrpc({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32602, "message": "Invalid params: expected object"},
+            })
+            continue
 
         if method == "initialize":
-            resp = {
+            _write_jsonrpc({
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "result": {
@@ -300,25 +379,32 @@ def main() -> None:
                     "capabilities": {"tools": {}},
                     "serverInfo": {"name": "bme680-tools", "version": "1.0.0"},
                 },
-            }
-            sys.stdout.write(json.dumps(resp) + "\n")
-            sys.stdout.flush()
+            })
 
         elif method == "notifications/initialized":
             log.info("Client initialized notification received")
 
         elif method == "tools/list":
-            resp = {
+            _write_jsonrpc({
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "result": {"tools": TOOLS},
-            }
-            sys.stdout.write(json.dumps(resp) + "\n")
-            sys.stdout.flush()
+            })
 
         elif method == "tools/call":
             t_name = params.get("name")
-            t_args = params.get("arguments", {})
+            raw_args = params.get("arguments", {})
+            if raw_args is None:
+                t_args = {}
+            elif isinstance(raw_args, dict):
+                t_args = raw_args
+            else:
+                _write_jsonrpc({
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "error": {"code": -32602, "message": "Invalid tool arguments: expected object"},
+                })
+                continue
             try:
                 _limiter.throttle()
                 is_cached, cached_output = _idempotency.check(t_name, t_args)
@@ -327,43 +413,47 @@ def main() -> None:
                 else:
                     text_res = execute_tool(t_name, t_args)
                     _idempotency.record(t_name, t_args, text_res)
-                resp = {
+                _write_jsonrpc({
                     "jsonrpc": "2.0",
                     "id": req_id,
                     "result": {
                         "content": [{"type": "text", "text": text_res}],
                         "isError": False,
                     },
-                }
+                })
+            except ValueError as exc:
+                log.warning("Tool validation failed for %s: %s", t_name, exc)
+                _write_jsonrpc({
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {
+                        "content": [{"type": "text", "text": f"Invalid request for {t_name}: {exc}"}],
+                        "isError": True,
+                    },
+                })
             except Exception as exc:
                 log.exception("Tool execution failed: %s", exc)
-                resp = {
+                _write_jsonrpc({
                     "jsonrpc": "2.0",
                     "id": req_id,
                     "result": {
                         "content": [
-                            {"type": "text", "text": f"Error executing {t_name}: {str(exc)}"}
+                            {"type": "text", "text": f"Error executing {t_name}: internal error (see server logs)."}
                         ],
                         "isError": True,
                     },
-                }
-            sys.stdout.write(json.dumps(resp) + "\n")
-            sys.stdout.flush()
+                })
 
         elif method == "ping":
-            resp = {"jsonrpc": "2.0", "id": req_id, "result": {}}
-            sys.stdout.write(json.dumps(resp) + "\n")
-            sys.stdout.flush()
+            _write_jsonrpc({"jsonrpc": "2.0", "id": req_id, "result": {}})
 
         else:
             if req_id is not None:
-                resp = {
+                _write_jsonrpc({
                     "jsonrpc": "2.0",
                     "id": req_id,
                     "error": {"code": -32601, "message": f"Method not found: {method}"},
-                }
-                sys.stdout.write(json.dumps(resp) + "\n")
-                sys.stdout.flush()
+                })
 
 
 if __name__ == "__main__":

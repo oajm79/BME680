@@ -132,24 +132,7 @@ cmd_start() {
     
     cd "$PROJECT_ROOT" || exit
     
-    # Git pull
-    log_info "Checking for updates..."
-    if git rev-parse --git-dir > /dev/null 2>&1; then
-        GIT_OUTPUT=$(git pull 2>&1)
-        GIT_EXIT_CODE=$?
-        
-        if [ $GIT_EXIT_CODE -eq 0 ]; then
-            if echo "$GIT_OUTPUT" | grep -q "Already up to date"; then
-                log_info "Repository is up to date"
-            else
-                log_info "Repository updated successfully"
-            fi
-        else
-            log_warn "Git pull failed, continuing with local version"
-        fi
-    else
-        log_warn "Not a git repository. Skipping update."
-    fi
+    # Automatic git pull removed for supply-chain integrity; update explicitly via git when desired.
     
     # Validate virtual environment
     if [ ! -d "$VENV_PATH" ]; then
@@ -189,7 +172,8 @@ cmd_start() {
     echo "$(date): Sensor started" >> "$HISTORY_LOG_FILE"
     
     log_info "Starting sensor script in the background..."
-    nohup python3 "$SENSOR_SCRIPT_PATH" > "$LOG_FILE" 2>&1 &
+    # Redirect stdout/stderr away from sensor.log so Python's rotating handler owns it
+    nohup python3 "$SENSOR_SCRIPT_PATH" >> "$SCRIPT_LOG" 2>&1 &
     
     SENSOR_PID=$!
     echo $SENSOR_PID > "$PID_FILE"
@@ -233,6 +217,12 @@ cmd_stop() {
         exit 1
     fi
     
+    if [ -r "/proc/$PID/cmdline" ] && ! tr '\0' ' ' < "/proc/$PID/cmdline" | grep -q "$PYTHON_SCRIPT"; then
+        log_error "PID $PID does not belong to $PYTHON_SCRIPT; refusing to kill."
+        rm -f "$PID_FILE"
+        exit 1
+    fi
+
     log_info "Stopping sensor process (PID: $PID)..."
     kill "$PID"
     

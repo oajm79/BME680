@@ -1,3 +1,4 @@
+import html
 import json
 import logging
 import os
@@ -7,7 +8,7 @@ from typing import Optional, Dict, Any, Union
 from enum import Enum
 
 from shared_services.telegram import TelegramNotifier as _BaseTelegramNotifier
-from shared_services.openclaw import OpenClawClient
+from shared_services.openclaw import OpenClawClient, SendResult
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +68,7 @@ class TelegramNotifier(_BaseTelegramNotifier):
         self.state_file = Path(state_file) if state_file else None
 
         self.use_openclaw = use_openclaw
+        self.last_send_result: Optional[SendResult] = None
         self._openclaw = (
             OpenClawClient(
                 target=self.chat_id,
@@ -201,7 +203,7 @@ class TelegramNotifier(_BaseTelegramNotifier):
         if not weather_data:
             return ""
 
-        location = weather_data.get('location_name', 'Outdoor')
+        location = html.escape(str(weather_data.get('location_name', 'Outdoor')))
         parts = [f"\n🌍 <b>Outdoor ({location}):</b>"]
 
         if weather_data.get('temperature') is not None:
@@ -209,9 +211,9 @@ class TelegramNotifier(_BaseTelegramNotifier):
         if weather_data.get('humidity') is not None:
             parts.append(f"💧 Humidity: {weather_data['humidity']}%")
         if weather_data.get('weather_description'):
-            parts.append(f"☁️ Conditions: {weather_data['weather_description']}")
+            parts.append(f"☁️ Conditions: {html.escape(str(weather_data['weather_description']))}")
         if weather_data.get('aqi') is not None:
-            aqi_label = weather_data.get('aqi_label', '')
+            aqi_label = html.escape(str(weather_data.get('aqi_label', '')))
             parts.append(f"🌬️ Air Quality: {aqi_label} (AQI: {weather_data['aqi']})")
 
         return "\n".join(parts)
@@ -236,6 +238,7 @@ class TelegramNotifier(_BaseTelegramNotifier):
             disable_notification: Send silently.
             force:                Bypass rate limiting and quiet hours.
         """
+        self.last_send_result = None
         if not self.enabled:
             logger.debug("Telegram notifications disabled, message not sent")
             return False
@@ -249,23 +252,47 @@ class TelegramNotifier(_BaseTelegramNotifier):
                 return False
 
         success = False
+        openclaw_raised = False
         if getattr(self, 'use_openclaw', True) and self._openclaw:
             try:
-                success = bool(self._openclaw.send_message(text=message))
-                if success:
+                if hasattr(self._openclaw, "send_message_result") and isinstance(
+                    (res := self._openclaw.send_message_result(text=message)), SendResult
+                ):
+                    result = res
+                else:
+                    ok = bool(self._openclaw.send_message(text=message))
+                    if ok:
+                        result = SendResult.SENT
+                    elif getattr(self._openclaw, "last_send_timed_out", False) is True:
+                        result = SendResult.TIMEOUT
+                    else:
+                        result = SendResult.FAILED
+
+                self.last_send_result = result
+                if result == SendResult.SENT:
+                    success = True
                     logger.info(f"Telegram notification sent via OpenClaw: {alert_type.value}")
+                elif result == SendResult.TIMEOUT:
+                    logger.warning(
+                        f"OpenClaw send TIMEOUT for {alert_type.value}; treating as unknown and NOT retrying or falling back"
+                    )
+                    self._update_rate_limit(alert_type.value)
+                    return False
+                else:
+                    # OpenClawClient already owns the single internal Telegram fallback on FAILED;
+                    # do NOT invoke a second direct HTTP fallback here.
+                    logger.error(f"OpenClaw send failed for {alert_type.value}; skipping duplicate direct fallback")
+                    return False
             except Exception as exc:
-                logger.warning(f"OpenClaw send failed with exception: {exc}")
+                logger.warning(f"OpenClaw send raised before completion ({exc}); falling back to direct Telegram HTTP")
+                openclaw_raised = True
                 success = False
 
-        if not success:
-            if getattr(self, 'use_openclaw', True) and self._openclaw:
-                logger.warning(
-                    f"OpenClaw send failed for {alert_type.value}; falling back to direct Telegram HTTP"
-                )
+        if (not success) and (not (getattr(self, 'use_openclaw', True) and self._openclaw) or openclaw_raised):
             success = super().send_message(
                 message, parse_mode=parse_mode, disable_notification=disable_notification
             )
+            self.last_send_result = SendResult.SENT if success else SendResult.FAILED
             if success:
                 logger.info(f"Telegram notification sent via direct HTTP: {alert_type.value}")
             else:
@@ -307,7 +334,7 @@ class TelegramNotifier(_BaseTelegramNotifier):
 
 {status_text}
 
-<b>Current Status:</b> {quality_label}
+<b>Current Status:</b> {html.escape(str(quality_label))}
 <b>Gas Resistance:</b> {gas_resistance/1000:.1f} kΩ
 
 <b>🏠 Indoor Conditions:</b>
@@ -481,19 +508,19 @@ Humidity has <b>returned to normal</b>
 ━━━━━━━━━━━━━━━━━━━━━━━
 
 <b>Temperature:</b>
-  Min: {stats.get('temp_min', 0):.1f}°C | Max: {stats.get('temp_max', 0):.1f}°C
-  Avg: {stats.get('temp_avg', 0):.1f}°C
+  Min: {(stats.get('temp_min') or 0.0):.1f}°C | Max: {(stats.get('temp_max') or 0.0):.1f}°C
+  Avg: {(stats.get('temp_avg') or 0.0):.1f}°C
 
 <b>Humidity:</b>
-  Min: {stats.get('humidity_min', 0):.0f}% | Max: {stats.get('humidity_max', 0):.0f}%
-  Avg: {stats.get('humidity_avg', 0):.0f}%
+  Min: {(stats.get('humidity_min') or 0.0):.0f}% | Max: {(stats.get('humidity_max') or 0.0):.0f}%
+  Avg: {(stats.get('humidity_avg') or 0.0):.0f}%
 
 <b>Pressure:</b>
-  Min: {stats.get('pressure_min', 0):.0f} hPa | Max: {stats.get('pressure_max', 0):.0f} hPa
-  Avg: {stats.get('pressure_avg', 0):.0f} hPa
+  Min: {(stats.get('pressure_min') or 0.0):.0f} hPa | Max: {(stats.get('pressure_max') or 0.0):.0f} hPa
+  Avg: {(stats.get('pressure_avg') or 0.0):.0f} hPa
 """
         if weather_data:
-            location = weather_data.get('location_name', 'Outdoor')
+            location = html.escape(str(weather_data.get('location_name', 'Outdoor')))
             message += f"\n🌍 <b>OUTDOOR ({location})</b>\n━━━━━━━━━━━━━━━━━━━━━━━\n"
             if weather_data.get('temperature') is not None:
                 message += f"🌡️ Temperature: {weather_data['temperature']:.1f}°C\n"
@@ -502,9 +529,9 @@ Humidity has <b>returned to normal</b>
             if weather_data.get('pressure') is not None:
                 message += f"📊 Pressure: {weather_data['pressure']:.0f} hPa\n"
             if weather_data.get('weather_description'):
-                message += f"☁️ Conditions: {weather_data['weather_description']}\n"
+                message += f"☁️ Conditions: {html.escape(str(weather_data['weather_description']))}\n"
             if weather_data.get('aqi') is not None:
-                aqi_label = weather_data.get('aqi_label', '')
+                aqi_label = html.escape(str(weather_data.get('aqi_label', '')))
                 message += f"🌬️ Air Quality: {aqi_label} (AQI: {weather_data['aqi']})\n"
                 if weather_data.get('pm2_5') is not None:
                     message += f"  PM2.5: {weather_data['pm2_5']:.1f} µg/m³\n"
@@ -534,7 +561,7 @@ Humidity has <b>returned to normal</b>
         message = f"""
 ⏹️ <b>BME680 Monitor Stopped</b>
 
-<b>Reason:</b> {reason}
+<b>Reason:</b> {html.escape(str(reason))}
 """.strip()
         return self.send_message(message, AlertType.SYSTEM_STATUS, force=True)
 

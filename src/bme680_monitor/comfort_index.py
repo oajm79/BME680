@@ -110,32 +110,32 @@ class ComfortIndexCalculator:
         if humidity < self.humidity_very_dry:
             return (
                 HumidityLevel.VERY_DRY,
-                f"MUY SECO {humidity:.0f}%",
-                "⚠️ Aire muy seco. Usar humidificador. Riesgo: irritación respiratoria, piel seca."
+                f"VERY DRY {humidity:.0f}%",
+                "Very dry air. Use a humidifier. Risk: respiratory irritation, dry skin."
             )
         elif humidity < self.humidity_dry:
             return (
                 HumidityLevel.DRY,
-                f"Seco {humidity:.0f}%",
-                "💧 Aire seco. Considerar humidificador. Beber más agua."
+                f"Dry {humidity:.0f}%",
+                "Dry air. Consider a humidifier and drink more water."
             )
         elif humidity <= self.humidity_optimal_max:
             return (
                 HumidityLevel.OPTIMAL,
-                f"Ideal {humidity:.0f}%",
-                "✓ Humedad ideal para confort y salud."
+                f"Optimal {humidity:.0f}%",
+                "Ideal humidity for comfort and health."
             )
         elif humidity <= self.humidity_humid:
             return (
                 HumidityLevel.HUMID,
-                f"Húmedo {humidity:.0f}%",
-                "💨 Aire húmedo. Ventilar. Puede haber moho en espacios cerrados."
+                f"Humid {humidity:.0f}%",
+                "Humid air. Ventilate to reduce condensation and mold risk."
             )
         else:
             return (
                 HumidityLevel.VERY_HUMID,
-                f"MUY HÚMEDO {humidity:.0f}%",
-                "⚠️ Aire muy húmedo. Usar deshumidificador. Riesgo: moho, ácaros."
+                f"VERY HUMID {humidity:.0f}%",
+                "Very humid air. Use a dehumidifier. Risk: mold and dust mites."
             )
 
     def assess_pressure(self, pressure: float) -> Tuple[PressureLevel, str, str]:
@@ -151,32 +151,32 @@ class ComfortIndexCalculator:
         if pressure < self.pressure_very_low:
             return (
                 PressureLevel.VERY_LOW,
-                f"⛈️  TORMENTA ({pressure:.0f})",
-                "🌧️ Tormenta inminente. Probabilidad alta de lluvia fuerte."
+                f"STORM ({pressure:.0f})",
+                "Storm imminent. High probability of heavy rain."
             )
         elif pressure < self.pressure_low:
             return (
                 PressureLevel.LOW,
-                f"☁️  Lluvioso ({pressure:.0f})",
-                "☁️ Tiempo inestable. Posible lluvia o nubosidad."
+                f"Rainy ({pressure:.0f})",
+                "Unstable weather. Possible rain or cloud cover."
             )
         elif pressure <= self.pressure_normal_max:
             return (
                 PressureLevel.NORMAL,
-                f"⛅ Normal ({pressure:.0f})",
-                "⛅ Tiempo estable. Condiciones normales."
+                f"Normal ({pressure:.0f})",
+                "Stable weather. Normal conditions."
             )
         elif pressure <= self.pressure_high:
             return (
                 PressureLevel.HIGH,
-                f"☀️  Despejado ({pressure:.0f})",
-                "☀️ Buen tiempo. Cielo despejado probable."
+                f"Clear ({pressure:.0f})",
+                "Fair weather. Clear skies likely."
             )
         else:
             return (
                 PressureLevel.VERY_HIGH,
-                f"🌤️  Seco ({pressure:.0f})",
-                "🌤️ Anticiclón fuerte. Tiempo muy estable y seco."
+                f"Dry ({pressure:.0f})",
+                "Strong high pressure. Very stable and dry weather."
             )
 
     def assess_temperature(self, temperature: float) -> Tuple[str, str]:
@@ -190,15 +190,15 @@ class ComfortIndexCalculator:
             Tuple of (label, recommendation)
         """
         if temperature < 10:
-            return (f"🥶 MUY FRÍO {temperature:.1f}°C", "🥶 Temperatura muy baja. Calentar ambiente.")
+            return (f"VERY COLD {temperature:.1f}°C", "Very low temperature. Warm the room.")
         elif temperature < self.comfort_temp_min:
-            return (f"❄️  Frío {temperature:.1f}°C", "❄️ Temperatura baja. Aumentar calefacción.")
+            return (f"Cold {temperature:.1f}°C", "Low temperature. Increase heating.")
         elif temperature <= self.comfort_temp_max:
-            return (f"✓ Perfecto {temperature:.1f}°C", "✓ Temperatura ideal.")
+            return (f"Optimal {temperature:.1f}°C", "Ideal temperature.")
         elif temperature <= 28:
-            return (f"🌡️  Cálido {temperature:.1f}°C", "🌡️ Temperatura elevada. Ventilar o usar ventilador.")
+            return (f"Warm {temperature:.1f}°C", "Elevated temperature. Ventilate or use a fan.")
         else:
-            return (f"🔥 MUY CALIENTE {temperature:.1f}°C", "🔥 Temperatura muy alta. Usar aire acondicionado.")
+            return (f"VERY HOT {temperature:.1f}°C", "Very high temperature. Use air conditioning.")
 
     def calculate_heat_index(self, temperature: float, humidity: float) -> Tuple[float, str]:
         """
@@ -216,7 +216,7 @@ class ComfortIndexCalculator:
         # Simplified heat index formula (Steadman's formula approximation)
         # Only meaningful for T > 27°C
         if temperature < 27:
-            return (temperature, "No aplica (temperatura baja)")
+            return (temperature, "N/A (low temperature)")
 
         # Convert to Fahrenheit for calculation
         T_f = temperature * 9/5 + 32
@@ -224,24 +224,29 @@ class ComfortIndexCalculator:
 
         # Rothfusz regression (simplified)
         HI_f = -42.379 + 2.04901523 * T_f + 10.14333127 * RH
-        HI_f -= 0.22475541 * T_f * RH - 0.00683783 * T_f * T_f
-        HI_f -= 0.05481717 * RH * RH + 0.00122874 * T_f * T_f * RH
-        HI_f += 0.00085282 * T_f * RH * RH - 0.00000199 * T_f * T_f * RH * RH
+        HI_f += (
+            -0.22475541 * T_f * RH
+            - 0.00683783 * T_f * T_f
+            - 0.05481717 * RH * RH
+            + 0.00122874 * T_f * T_f * RH
+            + 0.00085282 * T_f * RH * RH
+            - 0.00000199 * T_f * T_f * RH * RH
+        )
 
         # Convert back to Celsius
         HI_c = (HI_f - 32) * 5/9
 
         # Interpretation
         if HI_c < 27:
-            level = "Precaución"
+            level = "Caution"
         elif HI_c < 32:
-            level = "Precaución Extrema"
+            level = "Extreme Caution"
         elif HI_c < 41:
-            level = "Peligro"
+            level = "Danger"
         else:
-            level = "Peligro Extremo"
+            level = "Extreme Danger"
 
-        return (HI_c, f"{level} - Sensación: {HI_c:.1f}°C")
+        return (HI_c, f"{level} - Feels like: {HI_c:.1f}°C")
 
     def assess_overall_comfort(
         self,
@@ -288,24 +293,24 @@ class ComfortIndexCalculator:
 
         if total_score >= 5:
             level = ComfortLevel.VERY_COMFORTABLE
-            summary = "Excelente"
-            recommendation = "✓ Condiciones ideales. Ambiente muy confortable."
+            summary = "Excellent"
+            recommendation = "Ideal conditions. Very comfortable environment."
         elif total_score >= 4:
             level = ComfortLevel.COMFORTABLE
-            summary = "Bueno"
-            recommendation = "✓ Condiciones buenas. Ambiente confortable."
+            summary = "Good"
+            recommendation = "Good conditions. Comfortable environment."
         elif total_score >= 3:
             level = ComfortLevel.ACCEPTABLE
-            summary = "Aceptable"
-            recommendation = "⚠️ Condiciones aceptables. Pequeñas mejoras posibles."
+            summary = "Acceptable"
+            recommendation = "Acceptable conditions. Minor improvements possible."
         elif total_score >= 2:
             level = ComfortLevel.UNCOMFORTABLE
-            summary = "Incómodo"
-            recommendation = "⚠️ Ambiente incómodo. Ajustar temperatura o humedad."
+            summary = "Uncomfortable"
+            recommendation = "Uncomfortable environment. Adjust temperature or humidity."
         else:
             level = ComfortLevel.VERY_UNCOMFORTABLE
-            summary = "Muy Incómodo"
-            recommendation = "❌ Condiciones muy malas. Intervención necesaria."
+            summary = "Very Uncomfortable"
+            recommendation = "Poor conditions. Action recommended."
 
         return (level, summary, recommendation)
 

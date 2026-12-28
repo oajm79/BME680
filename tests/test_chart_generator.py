@@ -209,7 +209,8 @@ class TestMCPToolAndIdempotency:
             output = mcp_mod.handle_get_bme680_telemetry_chart(args, db_path=db_file)
 
             assert "Yes (clamped to 168h max)" in output
-            assert "Sent to +15550001111" in output
+            assert "Sent to " in output
+            assert "+15550001111" not in output
             assert "Temperature:" in output
             mock_oc_cls.assert_called_once_with(channel="whatsapp", target="+15550001111")
             mock_client.send_photo.assert_called_once()

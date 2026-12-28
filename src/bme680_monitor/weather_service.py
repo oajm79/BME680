@@ -215,8 +215,8 @@ class WeatherService:
         }
 
         # Parse weather data
-        if "current" in weather_data:
-            current = weather_data["current"]
+        current = weather_data.get("current") if isinstance(weather_data, dict) else None
+        if isinstance(current, dict):
             result["temperature"] = current.get("temperature_2m")
             result["humidity"] = current.get("relative_humidity_2m")
             result["pressure"] = current.get("surface_pressure")
@@ -226,12 +226,16 @@ class WeatherService:
                 result["weather_description"] = self._get_weather_description(weather_code)
 
         # Parse air quality data
-        if air_quality_data and "current" in air_quality_data:
-            current_aq = air_quality_data["current"]
+        current_aq = air_quality_data.get("current") if isinstance(air_quality_data, dict) else None
+        if isinstance(current_aq, dict):
             aqi = current_aq.get("us_aqi")
             if aqi is not None:
-                result["aqi"] = int(aqi)
-                result["aqi_label"] = self._get_aqi_label(int(aqi))
+                try:
+                    aqi_int = int(aqi)
+                    result["aqi"] = aqi_int
+                    result["aqi_label"] = self._get_aqi_label(aqi_int)
+                except (TypeError, ValueError):
+                    pass
             result["pm2_5"] = current_aq.get("pm2_5")
             result["pm10"] = current_aq.get("pm10")
 
