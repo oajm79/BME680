@@ -309,6 +309,11 @@ def main():
                     else:
                         sensor_alert_failed_attempts += 1
                         sensor_alert_next_retry = time.monotonic() + ALERT_RETRY_BACKOFF_S
+                        if sensor_alert_failed_attempts >= ALERT_MAX_FAILED_ATTEMPTS:
+                            logger.warning(
+                                "Suppressing BME680 sensor failure alerts after %d failed attempts until recovery",
+                                sensor_alert_failed_attempts,
+                            )
                 time.sleep(config.sampling_interval)
                 continue
 
@@ -419,6 +424,11 @@ def main():
                         else:
                             db_alert_failed_attempts += 1
                             db_alert_next_retry = time.monotonic() + ALERT_RETRY_BACKOFF_S
+                            if db_alert_failed_attempts >= ALERT_MAX_FAILED_ATTEMPTS:
+                                logger.warning(
+                                    "Suppressing BME680 database failure alerts after %d failed attempts until recovery",
+                                    db_alert_failed_attempts,
+                                )
                 else:
                     if db_failure_alert_sent:
                         telegram.send_message("✅ BME680 Database recovered — writes resumed normally")

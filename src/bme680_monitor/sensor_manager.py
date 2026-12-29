@@ -171,6 +171,11 @@ class SensorManager:
                 ):
                     self._discarded_samples += 1
                     logger.warning("Discarding out-of-range/non-finite BME680 sample (consecutive=%d)", self._discarded_samples)
+                    if self._discarded_samples % self._reinit_interval == 0:
+                        try:
+                            self._initialize_sensor(quiet=True)
+                        except Exception:
+                            pass
                     return None
 
                 gas_resistance = None

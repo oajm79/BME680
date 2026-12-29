@@ -122,6 +122,25 @@ def test_sensor_manager_discards_nan_and_counts_false_reads():
         assert mgr._consecutive_read_errors == before + 1
 
 
+def test_sensor_manager_reinitializes_on_repeated_discarded_samples():
+    fake_sensor = MagicMock()
+    fake_sensor.get_sensor_data.return_value = True
+    fake_sensor.data.temperature = float("nan")
+    fake_sensor.data.humidity = 50.0
+    fake_sensor.data.pressure = 1013.0
+    fake_sensor.data.heat_stable = True
+    fake_sensor.data.gas_resistance = 100000.0
+    with patch("bme680_monitor.sensor_manager.bme680.BME680", return_value=fake_sensor):
+        mgr = SensorManager(allow_deferred_init=True)
+        mgr._reinit_interval = 3
+        with patch.object(mgr, "_initialize_sensor") as mock_reinit:
+            assert mgr.read() is None
+            assert mgr.read() is None
+            mock_reinit.assert_not_called()
+            assert mgr.read() is None
+            mock_reinit.assert_called_once_with(quiet=True)
+
+
 def test_weather_service_handles_null_current():
     ws = WeatherService(latitude=0, longitude=0, enabled=True)
     with patch.object(ws, "_fetch_weather", return_value={"current": None}), patch.object(
